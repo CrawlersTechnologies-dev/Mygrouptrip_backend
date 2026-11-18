@@ -1,0 +1,108 @@
+name: Staging CI / CD Pipeline
+
+on:
+  push:
+    branches: [staging]
+  pull_request:
+    branches: [staging]
+
+jobs:
+  ci:
+    name: Build & Test (CI)
+    runs-on: ubuntu-latest
+
+    env:
+      DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+      DIRECT_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+      JWT_SECRET: ci-secret-please-change-me-not-used-for-real
+      ADMIN_EMAIL: admin@mygrouptrip.com
+      ADMIN_PASSWORD: admin123
+      RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID || 'rzp_test_ci_dummy' }}
+      RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET || 'ci_dummy_rzp_key_secret' }}
+      RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET || 'ci_dummy_webhook_secret' }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT || '' }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID || '' }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY || '' }}
+      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || 'mygrouptrip-media' }}
+      R2_PRIVATE_BUCKET_NAME: ${{ secrets.R2_PRIVATE_BUCKET_NAME || 'mygrouptrip-private' }}
+      R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL || 'https://media.mygrouptrip.in' }}
+      ESLINT_USE_FLAT_CONFIG: "false"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: yarn prisma generate
+
+      - name: Build
+        run: yarn build
+
+      - name: Lint
+        run: yarn lint --max-warnings=0
+        continue-on-error: true
+
+      - name: Test
+        run: yarn test
+
+  deploy:
+    name: Deploy Staging to EC2
+    environment: staging
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy to staging EC2
+        uses: appleboy/ssh-action@v1.0.3
+
+        with:
+          host: ${{ secrets.STAGING_EC2_HOST }}
+          username: ${{ secrets.STAGING_EC2_USER || 'ubuntu' }}
+          key: ${{ secrets.STAGING_EC2_SSH_KEY }}
+          timeout: 60s
+          command_timeout: 30m
+
+          script: |
+            set -e
+            cd ~/mygrouptrip_backend
+
+            echo "Pulling latest staging code..."
+            git fetch origin
+            git reset --hard origin/staging
+
+            if [ ! -f .env.staging ]; then
+              echo "ERROR: .env.staging not found on staging server."
+              echo "Refusing to deploy with placeholder env. Hand-author .env.staging first (never copy .env.production)."
+              exit 1
+            fi
+
+            echo "Stopping old API container to free memory..."
+            docker compose stop api || true
+
+            echo "Building Docker image (ENV_FILE=.env.staging)..."
+            ENV_FILE=.env.staging docker compose build api
+
+            echo "Applying database migrations..."
+            if ! ENV_FILE=.env.staging docker compose run --rm --no-deps -T api npm run prisma:migrate; then
+              echo "ERROR: reviewed migration deployment failed. Restarting the previous API container."
+              docker compose start api || true
+              exit 1
+            fi
+
+            echo "Starting services..."
+            ENV_FILE=.env.staging docker compose up -d
+
+            echo "Cleaning unused images..."
+            docker image prune -f
+
+            echo "Staging deployment completed!"

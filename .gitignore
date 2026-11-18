@@ -1,0 +1,17 @@
+node_modules/
+dist/
+# Environment files (template .env.example is tracked; real values stay on the servers)
+.env
+.env.local
+.env.staging
+.env.production
+.env.*.local
+*.log
+.DS_Store
+coverage/
+.vscode/
+.idea/
+
+# Prisma
+prisma/*.db
+prisma/*.db-journal

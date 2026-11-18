@@ -1,0 +1,1934 @@
+// =============================================================================
+// MyGroupTrip — Prisma schema (Supabase / PostgreSQL)
+// =============================================================================
+// Public IDs (user_id, trip_id, msg_id, etc.) are preserved as they were in
+// MongoDB — the frontend contract requires string IDs like `user_ab12cd34`.
+// They are used as PRIMARY KEYs directly; no separate internal auto-id.
+// =============================================================================
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = []
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum AccountStatus {
+  ACTIVE
+  PENDING_DELETION
+  DELETED
+}
+
+// -----------------------------------------------------------------------------
+// USERS + AUTH
+// -----------------------------------------------------------------------------
+
+model User {
+  user_id              String   @id
+  phone                String?  @unique
+  phone_verified_at    DateTime?
+  email                String?  @unique
+  email_verified       Boolean  @default(false)
+  name                 String
+  password_hash        String?
+  picture              String   @default("")
+  role                 String   @default("user")
+  admin_role           String?  // SUPER_ADMIN | ADMIN | CUSTOM; only meaningful when role is ADMIN
+  admin_role_id        String?  // custom role, set only when admin_role is CUSTOM
+  admin_role_definition AdminRoleDefinition? @relation(fields: [admin_role_id], references: [role_id], onDelete: Restrict)
+  auth_provider        String   @default("email")
+  google_sub           String?  @unique
+  apple_sub            String?  @unique
+  theme                String?
+  profile_completed_at DateTime?
+  gender               String?
+  date_of_birth        DateTime?
+  hidden_features      Json?
+  created_at           DateTime @default(now())
+  last_login_at        DateTime?  // Timestamp of most recent successful login
+
+  // Account Lifecycle & 30-Day Deletion System
+  account_status        AccountStatus @default(ACTIVE)
+  deletion_requested_at DateTime?
+  deletion_scheduled_at DateTime?
+  deletion_reason       String?
+  deactivated_at        DateTime?
+  deleted_at            DateTime?
+
+  // Smart Location fields
+  country                      String?
+  state                        String?
+  district                     String?
+  city                         String?
+  latitude                     Float?
+  longitude                    Float?
+  timezone                     String?
+  location_updated_at          DateTime?
+  manual_location              Boolean   @default(false)
+  share_location               Boolean   @default(true)
+  allow_nearby_recommendations Boolean   @default(true)
+
+  // Relations
+  sessions          UserSession[]
+  login_events      UserLoginEvent[]
+  reset_tokens      PasswordResetToken[]
+  reset_otps        PasswordResetOtp[]
+  owned_trips       Trip[]              @relation("TripLeader")
+  memberships       TripMember[]
+  locations         Location[]
+  trip_activities   TripActivity[]
+  notifications     Notification[]
+  chat_messages     ChatMessage[]
+  polls_created     Poll[]
+  checklist_items   ChecklistItem[]
+  sos_events        SosEvent[]
+  expenses          Expense[]
+  voice_clips       VoiceClip[]
+  gallery_images    GalleryImage[]
+  trip_posts        TripPost[]
+  post_media        TripPostMedia[]
+  post_likes        TripPostLike[]
+  post_comments     TripPostComment[]
+  community_events  CommunityEvent[]    @relation("EventHost")
+  event_bookings    EventBooking[]
+  attendee_tickets  AttendeeTicket[]
+  event_reviews     EventReview[]
+  host_profile      HostProfile?
+  user_roles        UserRole[]
+  deletion_requests AccountDeletionRequest[]
+  analytics_sessions AnalyticsSession[]
+  analytics_events   AnalyticsEvent[]
+  user_attribution   UserAttribution?
+  agency_conversations AgencyConversation[] @relation("CustomerAgencyConversations")
+  sent_agency_messages AgencyConversationMessage[] @relation("SentAgencyMessages")
+  business_memberships BusinessMember[]
+  guide_profile        GuideProfile?
+  bookings             Booking[]
+  seat_holds           SeatHold[]
+  wishlist_items       WishlistItem[]
+
+  @@index([email])
+  @@index([account_status])
+  @@index([city, state])
+  @@map("users")
+}
+
+model AccountDeletionRequest {
+  deletion_id   String   @id @default(cuid())
+  user_id       String
+  reason        String?
+  status        String   @default("pending") // pending | cancelled | completed
+  requested_at  DateTime @default(now())
+  scheduled_for DateTime
+  cancelled_at  DateTime?
+  completed_at  DateTime?
+  cancelled_by  String?
+  completed_by  String?
+  metadata      Json?
+
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([status, scheduled_for])
+  @@map("account_deletion_requests")
+}
+
+/// Custom admin role created by a Super Admin; permissions are ADMIN_PERMISSIONS keys.
+model AdminRoleDefinition {
+  role_id     String   @id @default(cuid())
+  name        String   @unique
+  description String   @default("")
+  permissions String[] @default([])
+  created_by  String?
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  members User[]
+
+  @@map("admin_role_definitions")
+}
+
+model UserRole {
+  id         String   @id @default(cuid())
+  user_id    String
+  role       String   // USER | HOST | ADMIN
+  created_at DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@unique([user_id, role])
+  @@map("user_roles")
+}
+
+model UserSession {
+  session_token String   @id
+  user_id       String
+  expires_at    DateTime
+  created_at    DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([expires_at])
+  @@map("user_sessions")
+}
+
+model UserLoginEvent {
+  id            String   @id @default(cuid())
+  user_id       String
+  // google | google_link | password | email_otp | phone_otp | password_reset
+  method        String
+  is_signup     Boolean  @default(false)
+  // app | web
+  client        String
+  // android | ios | web | mobile_web
+  platform      String?
+  // Which Google OAuth client issued the ID token: web | native_app
+  google_client String?
+  device_type   String?
+  os            String?
+  device_model  String?
+  device_brand  String?
+  browser       String?
+  app_version   String?
+  created_at    DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([user_id, created_at])
+  @@index([method, client])
+  @@index([created_at])
+  @@index([device_brand])
+  @@map("user_login_events")
+}
+
+model PasswordResetToken {
+  token      String   @id
+  user_id    String
+  expires_at DateTime
+  used       Boolean  @default(false)
+  created_at DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([expires_at])
+  @@map("password_reset_tokens")
+}
+
+model PasswordResetOtp {
+  id         String   @id @default(cuid())
+  email      String
+  otp        String
+  user_id    String
+  expires_at DateTime
+  verified   Boolean  @default(false)
+  created_at DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([email])
+  @@index([user_id])
+  @@index([expires_at])
+  @@map("password_reset_otps")
+}
+
+/// Pending registration proof (Email or Phone  OTP  Password  account created)
+model PendingRegistration {
+  id                 String    @id @default(cuid())
+  email              String?
+  phone              String?
+  name               String?
+  otp                String?
+  otp_expires_at     DateTime?
+  otp_verified       Boolean   @default(false)
+  registration_token String?   @unique
+  token_expires_at   DateTime?
+  consumed           Boolean   @default(false)
+  created_at         DateTime  @default(now())
+
+  @@index([email])
+  @@index([phone])
+  @@index([otp_expires_at])
+  @@map("pending_registrations")
+}
+
+// -----------------------------------------------------------------------------
+// TRIPS
+// -----------------------------------------------------------------------------
+
+model Trip {
+  trip_id             String    @id
+  invite_code         String    @unique
+  leader_id           String
+  status              String    @default("planning") // planning | active | completed | cancelled
+  visibility          String    @default("private") // private | public
+  join_mode           String    @default("auto") // approval | auto
+  max_members         Int?
+  joining_open        Boolean   @default(true)
+  waitlist_enabled    Boolean   @default(false)
+  invite_link_enabled Boolean   @default(true)
+  trip_code_enabled   Boolean   @default(true)
+  name                String
+  start_location      String
+  start_lat           Float
+  start_lng           Float
+  destination         String
+  dest_lat            Float
+  dest_lng            Float
+  travel_date         String
+  travel_time         String
+  description         String    @default("")
+  vehicle_type        String    @default("Car")
+  cover_url           String?
+  images              String[]  @default([])
+  disabled_features   String[]  @default([])
+  created_at          DateTime  @default(now())
+  updated_at          DateTime  @updatedAt
+  completed_at        DateTime?
+  cancelled_at        DateTime?
+
+  creator_type        String    @default("INDIVIDUAL") // INDIVIDUAL | PROFESSIONAL
+  professional_type   String?   // TOUR_OPERATOR
+  host_profile_id     String?
+  end_date            String?   // Multi-day trip end date
+  price_per_person    Float?    // Fixed price per traveler
+  original_price      Float?    @default(0) // Regular / MRP strikethrough price
+  min_members         Int?      // Min traveler threshold
+  itinerary           Json?     // [{ day: 1, title: "...", description: "...", activities: [...] }]
+  inclusions          String[]  @default([])
+  exclusions          String[]  @default([])
+  cancellation_policy String?
+  refund_policy       String?
+  booking_deadline    String?
+  difficulty_level    String?   // Easy | Moderate | Difficult | Extreme
+  age_requirement     String?   // All Ages | 18+ | 12+
+  slug                String?   // Public SEO URL slug (scoped uniquely to host_profile_id)
+
+  leader          User             @relation("TripLeader", fields: [leader_id], references: [user_id], onDelete: Cascade)
+  host_profile    HostProfile?     @relation("AgencyTrips", fields: [host_profile_id], references: [host_id], onDelete: SetNull)
+  members         TripMember[]
+  locations       Location[]
+  trip_activities TripActivity[]
+  meeting_points  MeetingPoint[]
+  notifications   Notification[]
+  chat_messages   ChatMessage[]
+  polls           Poll[]
+  checklist_items ChecklistItem[]
+  convoy_state    ConvoyState?
+  sos_events      SosEvent[]
+  expenses        Expense[]
+  voice_clips     VoiceClip[]
+  gallery_images  GalleryImage[]
+  trip_stops      TripStop[]
+  trip_vehicles   TripVehicle[]
+  trip_posts      TripPost[]
+  community_event CommunityEvent?
+  agency_conversations AgencyConversation[] @relation("TripAgencyConversations")
+  payment_orders  PaymentOrder[]
+  guide_assignments GuideAssignment[]
+  tour_media      TourMedia[]
+
+  @@unique([host_profile_id, slug])
+  @@index([slug])
+  @@index([leader_id])
+  @@index([visibility])
+  @@index([creator_type])
+  @@index([host_profile_id])
+  @@map("trips")
+}
+
+model TripMember {
+  trip_id        String
+  user_id        String
+  name           String
+  picture        String   @default("")
+  role           String   @default("member") // leader | member
+  status         String   @default("active") // active | delayed | arrived | not_going
+  request_status String   @default("approved") // approved | pending | rejected | waitlisted
+  vehicle_type   String   @default("Car")
+  joined_at      DateTime @default(now())
+  requested_at   DateTime @default(now())
+
+  trip Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@id([trip_id, user_id])
+  @@index([user_id])
+  @@index([trip_id])
+  @@index([request_status])
+  @@map("trip_members")
+}
+
+model Location {
+  id       BigInt   @id @default(autoincrement())
+  trip_id  String
+  user_id  String
+  lat      Float
+  lng      Float
+  speed    Float    @default(0)
+  heading  Float    @default(0)
+  ts       DateTime @default(now())
+
+  trip Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([trip_id, user_id, ts(sort: Desc)])
+  @@index([trip_id, ts(sort: Desc)])
+  @@map("locations")
+}
+
+model TripActivity {
+  activity_id String   @id @default(cuid())
+  trip_id     String
+  kind        String
+  message     String
+  user_id     String?
+  created_at  DateTime @default(now())
+
+  trip Trip  @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+  user User? @relation(fields: [user_id], references: [user_id], onDelete: SetNull)
+
+  @@index([trip_id, created_at(sort: Desc)])
+  @@index([trip_id, kind])
+  @@map("trip_activities")
+}
+
+model MeetingPoint {
+  mp_id      String   @id
+  trip_id    String
+  name       String
+  type       String
+  lat        Float
+  lng        Float
+  address    String?
+  photo_url  String?
+  created_by String?
+  created_at DateTime @default(now())
+
+  trip Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+
+  @@index([trip_id, created_at(sort: Desc)])
+  @@map("meeting_points")
+}
+
+// -----------------------------------------------------------------------------
+// NOTIFICATIONS
+// -----------------------------------------------------------------------------
+
+model Notification {
+  notif_id           String   @id
+  recipient_user_id  String
+  trip_id            String?
+  kind               String
+  message            String
+  read               Boolean  @default(false)
+  created_at         DateTime @default(now())
+
+  recipient User  @relation(fields: [recipient_user_id], references: [user_id], onDelete: Cascade)
+  trip      Trip? @relation(fields: [trip_id], references: [trip_id], onDelete: SetNull)
+
+  @@index([recipient_user_id, read])
+  @@index([recipient_user_id, created_at(sort: Desc)])
+  @@map("notifications")
+}
+
+// -----------------------------------------------------------------------------
+// CHAT
+// -----------------------------------------------------------------------------
+
+model ChatMessage {
+  msg_id            String    @id
+  trip_id           String
+  user_id           String
+  user_name         String
+  user_picture      String    @default("")
+  text              String    @default("")
+  image             String?
+  image_key         String?
+  voice_id          String?
+  audio_url         String?
+  audio_key         String?
+  audio_mime        String?
+  audio_duration_ms Int?
+  reply_to_id       String?
+  reply_to_text     String?
+  reply_to_user_name String?
+  edited            Boolean   @default(false)
+  deleted           Boolean   @default(false)
+  updated_at        DateTime?
+  created_at        DateTime  @default(now())
+
+
+  trip Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([trip_id, created_at(sort: Desc)])
+  @@index([trip_id, created_at], map: "chat_messages_trip_id_created_at_asc_idx")
+  @@index([user_id])
+  @@map("chat_messages")
+
+}
+
+// -----------------------------------------------------------------------------
+// POLLS
+// -----------------------------------------------------------------------------
+
+model Poll {
+  poll_id              String   @id
+  trip_id              String
+  question             String
+  options              Json     // [{option_id, text}, ...]
+  votes                Json     @default("{}") // {option_id: [user_id, ...]}
+  created_by           String
+  created_by_name      String?
+  closed               Boolean  @default(false)
+  finalized_option_id  String?
+  created_at           DateTime @default(now())
+
+  trip    Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+  creator User @relation(fields: [created_by], references: [user_id], onDelete: Cascade)
+
+  @@index([trip_id, created_at(sort: Desc)])
+  @@map("polls")
+}
+
+// -----------------------------------------------------------------------------
+// CHECKLIST
+// -----------------------------------------------------------------------------
+
+model ChecklistItem {
+  item_id         String   @id
+  trip_id         String
+  title           String
+  category        String   @default("general")
+  created_by      String
+  created_by_name String?
+  completions     Json     @default("[]") // [user_id, ...]
+  created_at      DateTime @default(now())
+
+  trip    Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+  creator User @relation(fields: [created_by], references: [user_id], onDelete: Cascade)
+
+  @@index([trip_id, created_at(sort: Desc)])
+  @@map("checklist_items")
+}
+
+// -----------------------------------------------------------------------------
+// CONVOY
+// -----------------------------------------------------------------------------
+
+model ConvoyState {
+  trip_id     String    @id
+  active      Boolean   @default(false)
+  order       Json      @default("[]") // [user_id, ...]
+  started_at  DateTime?
+  stopped_at  DateTime?
+  started_by  String?
+  stopped_by  String?
+
+  trip Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+
+  @@map("convoy_state")
+}
+
+// -----------------------------------------------------------------------------
+// SOS
+// -----------------------------------------------------------------------------
+
+model SosEvent {
+  sos_id         String    @id
+  trip_id        String
+  user_id        String
+  user_name      String?
+  emergency_type String
+  lat            Float
+  lng            Float
+  note           String    @default("")
+  status         String    @default("active") // active | resolved
+  resolved_at    DateTime?
+  resolved_by    String?
+  created_at     DateTime  @default(now())
+
+  trip Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([trip_id, created_at(sort: Desc)])
+  @@map("sos_events")
+}
+
+// -----------------------------------------------------------------------------
+// EXPENSES
+// -----------------------------------------------------------------------------
+
+model Expense {
+  expense_id       String   @id
+  trip_id          String
+  title            String
+  amount           Float
+  currency         String   @default("INR")
+  category         String   @default("general")
+  paid_by          String
+  split_type       String   @default("equal") // equal | selected | exact
+  selected_members Json     @default("[]") // [user_id, ...]
+  shares           Json     @default("{}") // {user_id: amount}
+  notes            String   @default("")
+  settled_by       Json     @default("[]") // [user_id, ...]
+  created_by       String
+  created_at       DateTime @default(now())
+
+  trip    Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+  creator User @relation(fields: [created_by], references: [user_id], onDelete: Cascade)
+
+  @@index([trip_id, created_at(sort: Desc)])
+  @@map("expenses")
+}
+
+// -----------------------------------------------------------------------------
+// VOICE CLIPS (legacy standalone table — still supported)
+// -----------------------------------------------------------------------------
+
+model VoiceClip {
+  voice_id     String   @id
+  trip_id      String
+  user_id      String
+  user_name    String?
+  picture      String?
+  url          String
+  storage_key  String
+  mime         String
+  duration_ms  Int
+  created_at   DateTime @default(now())
+
+  trip Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([trip_id, created_at(sort: Desc)])
+  @@map("voice_clips")
+}
+
+// -----------------------------------------------------------------------------
+// GALLERY / SHARED MEMORIES
+// -----------------------------------------------------------------------------
+
+model GalleryImage {
+  image_id             String   @id
+  trip_id              String
+  uploaded_by          String
+  uploaded_by_name     String?
+  uploaded_by_picture  String?
+  url                  String
+  thumbnail_url        String
+  storage_key          String
+  thumbnail_key        String
+  caption              String   @default("")
+  mime_type            String   @default("image/webp")
+  size                 Int      @default(0)
+  created_at           DateTime @default(now())
+
+  trip     Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+  uploader User @relation(fields: [uploaded_by], references: [user_id], onDelete: Cascade)
+
+  @@index([trip_id, created_at(sort: Desc)])
+  @@index([uploaded_by])
+  @@map("gallery_images")
+}
+
+// -----------------------------------------------------------------------------
+// TRIP STOPS / VEHICLES (kept for parity with original indexes; extendable)
+// -----------------------------------------------------------------------------
+
+model TripStop {
+  stop_id    String   @id
+  trip_id    String
+  order      Int      @default(0)
+  name       String   @default("")
+  lat        Float?
+  lng        Float?
+  metadata   Json?
+  created_at DateTime @default(now())
+
+  trip Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+
+  @@index([trip_id, order])
+  @@map("trip_stops")
+}
+
+model TripVehicle {
+  vehicle_id String   @id
+  trip_id    String
+  label      String   @default("")
+  metadata   Json?
+  created_at DateTime @default(now())
+
+  trip Trip @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+
+  @@index([trip_id, created_at])
+  @@map("trip_vehicles")
+}
+
+
+// -----------------------------------------------------------------------------
+// TRIP Stories — social feed of trip posts
+// -----------------------------------------------------------------------------
+
+model TripPost {
+  post_id       String   @id
+  user_id       String
+  user_name     String
+  user_picture  String   @default("")
+  trip_id       String?
+  trip_name     String
+  caption       String   @default("")
+  location      String?
+  post_date     DateTime @default(now())
+  privacy       String   @default("public") // "public" | "private"
+  like_count    Int      @default(0)
+  comment_count Int      @default(0)
+  share_count   Int      @default(0)
+  created_at    DateTime @default(now())
+
+  user     User              @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  trip     Trip?             @relation(fields: [trip_id], references: [trip_id], onDelete: SetNull)
+  media    TripPostMedia[]
+  likes    TripPostLike[]
+  comments TripPostComment[]
+
+  @@index([user_id])
+  @@index([trip_id])
+  @@index([privacy, created_at(sort: Desc)])
+  @@index([created_at(sort: Desc)])
+  @@map("trip_posts")
+}
+
+// One row per image/video attached to a post. post_id is nullable so the
+// two-step upload flow (upload media -> attach on post create) can create
+// this row before a TripPost exists. Orphan rows (post_id null, older than
+// a few hours) are swept by mediaService.sweepOrphans().
+model TripPostMedia {
+  media_id      String   @id
+  post_id       String?
+  user_id       String
+  type          String // "IMAGE" | "VIDEO"
+  url           String
+  thumbnail     String?
+  storage_key   String
+  thumbnail_key String?
+  width         Int?
+  height        Int?
+  duration      Int? // seconds, videos only
+  size          Int      @default(0) // bytes
+  position      Int      @default(0) // display order within the post
+  created_at    DateTime @default(now())
+
+  post TripPost? @relation(fields: [post_id], references: [post_id], onDelete: Cascade)
+  user User      @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([post_id, position])
+  @@index([user_id, post_id])
+  @@map("trip_post_media")
+}
+
+model TripPostLike {
+  post_id    String
+  user_id    String
+  created_at DateTime @default(now())
+
+  post TripPost @relation(fields: [post_id], references: [post_id], onDelete: Cascade)
+  user User     @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@id([post_id, user_id])
+  @@index([user_id])
+  @@map("trip_post_likes")
+}
+
+model TripPostComment {
+  comment_id   String   @id
+  post_id      String
+  user_id      String
+  user_name    String
+  user_picture String   @default("")
+  text         String
+  created_at   DateTime @default(now())
+
+  post TripPost @relation(fields: [post_id], references: [post_id], onDelete: Cascade)
+  user User     @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([post_id, created_at])
+  @@index([user_id])
+  @@map("trip_post_comments")
+}
+
+// =============================================================================
+// PHASE 2: EVENTS PLATFORM MODELS
+// =============================================================================
+
+model CommunityEvent {
+  event_id           String   @id
+  host_id            String
+  trip_id            String?  @unique
+  status             String   @default("published") // DRAFT | REVIEW | PUBLISHED | LIVE | COMPLETED | CANCELLED | ARCHIVED
+  active_version_id  String?
+  title              String
+  subtitle           String?  @default("")
+  description        String   @default("")
+  category           String   @default("Meetup")
+  event_type         String   @default("free")
+  visibility         String   @default("public")
+  password_hash      String?
+  join_mode          String   @default("auto")
+  cover_thumbnail    String   @default("")
+  banner_url         String   @default("")
+  gallery_urls       Json?
+  start_date         String
+  start_time         String   @default("09:00")
+  end_date           String?
+  end_time           String?
+  reg_close_date     String?
+  venue_name         String   @default("")
+  meeting_location   String   @default("")
+  destination        String   @default("")
+  lat                Float?
+  lng                Float?
+  city               String   @default("")
+  state              String   @default("")
+  country            String   @default("")
+  difficulty         String   @default("Easy")
+  languages          String   @default("English")
+  age_restriction    String   @default("All Ages")
+  max_participants   Int?
+  waitlist_enabled   Boolean  @default(true)
+  contact_info       String   @default("")
+  website            String   @default("")
+  modules_config     Json?
+  enable_trip_features Boolean  @default(true)
+  allow_booking      Boolean  @default(true)
+  commission_rate    Float    @default(5.0)
+  pricing_type       String   @default("FREE")
+  publish_payment_status String @default("NOT_REQUIRED")
+  publish_fee_amount Float    @default(0.0)
+  publish_razorpay_order_id String?
+  created_at         DateTime @default(now())
+  updated_at         DateTime @updatedAt
+
+  host          User               @relation("EventHost", fields: [host_id], references: [user_id], onDelete: Cascade)
+  trip          Trip?              @relation(fields: [trip_id], references: [trip_id], onDelete: SetNull)
+  ticket_types     EventTicketType[]
+  bookings         EventBooking[]
+  attendee_tickets AttendeeTicket[]
+  announcements    EventAnnouncement[]
+  reviews       EventReview[]
+  versions      EventVersion[]
+  audit_logs    EventAuditLog[]
+
+  @@index([host_id])
+  @@index([host_id, status])
+  @@index([visibility, status])
+  @@index([visibility, event_type])
+  @@index([city, state])
+  @@index([start_date])
+  @@index([status])
+  @@map("community_events")
+}
+
+model EventVersion {
+  version_id       String   @id
+  event_id         String
+  version_number   Int      @default(1)
+  status           String   @default("draft") // draft | published | archived
+  title            String
+  subtitle         String?
+  description      String
+  category         String
+  event_type       String   @default("free")
+  cover_thumbnail  String   @default("")
+  start_date       String
+  start_time       String   @default("09:00")
+  end_date         String?
+  end_time         String?
+  venue_name       String   @default("")
+  city             String   @default("")
+  state            String   @default("")
+  country          String   @default("")
+  lat              Float?
+  lng              Float?
+  max_participants Int?
+  version_metadata Json?
+  created_by       String
+  created_at       DateTime @default(now())
+
+  event CommunityEvent @relation(fields: [event_id], references: [event_id], onDelete: Cascade)
+
+  @@index([event_id, version_number])
+  @@map("event_versions")
+}
+
+model EventAuditLog {
+  log_id       String   @id
+  event_id     String
+  actor_id     String
+  actor_role   String   @default("host") // host | admin | system
+  action       String   // CREATE | EDIT_DRAFT | PUBLISH | VENUE_CHANGE | PRICE_UPDATE | CANCEL
+  changes_diff Json?
+  ip_address   String?
+  user_agent   String?
+  created_at   DateTime @default(now())
+
+  event CommunityEvent @relation(fields: [event_id], references: [event_id], onDelete: Cascade)
+
+  @@index([event_id, created_at(sort: Desc)])
+  @@map("event_audit_logs")
+}
+
+model EventTicketType {
+  ticket_type_id String   @id
+  event_id       String
+  name           String
+  description    String?  @default("")
+  price          Float    @default(0.0)
+  quantity       Int      @default(100)
+  quantity_sold  Int      @default(0)
+  reserved_quantity Int   @default(0)
+  max_per_user   Int      @default(5)
+  sale_start     String?
+  sale_end       String?
+  created_at     DateTime @default(now())
+
+  event            CommunityEvent   @relation(fields: [event_id], references: [event_id], onDelete: Cascade)
+  bookings         EventBooking[]
+  attendee_tickets AttendeeTicket[]
+
+  @@index([event_id])
+  @@map("event_ticket_types")
+}
+
+model EventBooking {
+  booking_id          String    @id
+  order_reference     String?   @unique
+  booking_reference   String?   @unique
+  event_id            String
+  version_id          String?
+  ticket_type_id      String
+  user_id             String
+  ticket_count        Int       @default(1)
+  unit_price_snapshot Float     @default(0.0)
+  total_price         Float     @default(0.0)
+  commission_amount   Float     @default(0.0)
+  settlement_amount   Float     @default(0.0)
+  status              String    @default("confirmed") // confirmed | checked_in | cancelled | refunded
+  payment_provider    String    @default("razorpay")
+  razorpay_order_id   String?   @unique
+  payment_id          String?
+  payment_status      String    @default("completed") // pending | completed | failed
+  settlement_status   String    @default("pending") // pending | completed
+  refund_status       String    @default("none") // none | requested | refunded | rejected
+  refund_reason       String?
+  refunded_at         DateTime?
+  expires_at          DateTime?
+  qr_code_hash        String    @unique
+  snapshot_title      String    @default("")
+  snapshot_venue      String    @default("")
+  snapshot_start_date String    @default("")
+  snapshot_start_time String    @default("")
+  participant_name    String    @default("")
+  participant_email   String    @default("")
+  participant_phone   String    @default("")
+  checked_in          Boolean   @default(false)
+  checked_in_at       DateTime?
+  created_at          DateTime  @default(now())
+
+  event            CommunityEvent   @relation(fields: [event_id], references: [event_id], onDelete: Cascade)
+  ticket_type      EventTicketType  @relation(fields: [ticket_type_id], references: [ticket_type_id], onDelete: Cascade)
+  user             User             @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  payment_orders   PaymentOrder[]
+  ticket_batches   TicketBatch[]
+  attendee_tickets AttendeeTicket[]
+
+  @@index([booking_reference])
+  @@index([order_reference])
+  @@index([event_id, user_id])
+  @@index([user_id, status])
+  @@index([event_id, status])
+  @@index([qr_code_hash])
+  @@map("event_bookings")
+}
+
+model EventAnnouncement {
+  announcement_id String   @id
+  event_id        String
+  author_id       String
+  title           String
+  content         String
+  is_pinned       Boolean  @default(true)
+  created_at      DateTime @default(now())
+
+  event CommunityEvent @relation(fields: [event_id], references: [event_id], onDelete: Cascade)
+
+  @@index([event_id, created_at])
+  @@map("event_announcements")
+}
+
+model EventReview {
+  review_id  String   @id
+  event_id   String
+  user_id    String
+  user_name  String
+  user_pic   String   @default("")
+  rating     Int      @default(5)
+  comment    String
+  photos     Json?
+  reply      String?
+  created_at DateTime @default(now())
+
+  event CommunityEvent @relation(fields: [event_id], references: [event_id], onDelete: Cascade)
+  user  User           @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([event_id, rating])
+  @@map("event_reviews")
+}
+
+model AdminAuditLog {
+  log_id      String   @id @default(cuid())
+  admin_id    String
+  admin_name  String   @default("System Admin")
+  action      String   // e.g. APPROVE_HOST, REJECT_HOST, UNPUBLISH_EVENT, SUSPEND_USER
+  target_type String   // USER, HOST, EVENT, PAYOUT, SETTING
+  target_id   String
+  details     String?  @default("")
+  ip_address  String?  @default("")
+  created_at  DateTime @default(now())
+
+  @@index([admin_id])
+  @@index([target_type, target_id])
+  @@index([created_at])
+  @@map("admin_audit_logs")
+}
+
+model PlatformSetting {
+  key         String   @id
+  value       String
+  description String?  @default("")
+  updated_at  DateTime @updatedAt
+
+  @@map("platform_settings")
+}
+
+// -----------------------------------------------------------------------------
+// EVENT HOST ARCHITECTURE
+// -----------------------------------------------------------------------------
+
+model HostProfile {
+  // K8: fields/documents the admin asked to correct; cleared on resubmission.
+  correction_fields String[] @default([])
+  // K7: set when a partner resubmits after a correction request or rejection.
+  corrections_submitted_at DateTime?
+  host_id              String    @id @default(cuid())
+  user_id              String    @unique
+  status               String    @default("draft") // draft | submitted | under_review | needs_changes | approved | suspended | rejected
+  host_type            String    @default("individual") // legacy field kept
+  professional_type    String?   // TOUR_OPERATOR (nullable, no default)
+  display_name         String?   @default("") // Public Agency Name (e.g. "Wander Trails")
+  legal_business_name  String?   @default("") // Legal Name (e.g. "Wander Trails Private Limited")
+  slug                 String?   @unique   // Public SEO Operator Slug (e.g. "wander-trails")
+  business_type        String?   @default("proprietorship") // registered_company | partnership | proprietorship | other
+  registration_number  String?
+  bio                  String?   @default("")
+  tagline              String?   @default("")
+  logo_url             String?   @default("")
+  city                 String?   @default("")
+  state                String?   @default("")
+  country              String?   @default("India")
+  contact_email        String?   @default("")
+  contact_phone        String?   @default("")
+  website              String?   @default("")
+  social_links         Json?     // { instagram, facebook, youtube, twitter }
+  destinations_served  String[]  @default([])
+  years_of_experience  Int?      @default(0)
+  step_completed       Int       @default(1)
+  draft_data           Json?
+  // Admin-only; null = platform default (platform_settings.agency_trip_commission_percentage)
+  commission_rate_override Float?
+  rejection_reason     String?
+  review_notes         String?
+  submitted_at         DateTime?
+  approved_at          DateTime?
+  created_at           DateTime  @default(now())
+  updated_at           DateTime  @updatedAt
+
+  user           User              @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  kyc            HostKyc?
+  documents      HostDocument[]
+  bank_accounts  HostBankAccount[]
+  payouts        Payout[]
+  review_history HostReviewHistory[]
+  trips          Trip[]            @relation("AgencyTrips")
+  agency_conversations AgencyConversation[] @relation("AgencyConversations")
+  members              BusinessMember[]
+  tours                Tour[]
+  media_library        AgencyMedia[]
+  media_folders        AgencyMediaFolder[]
+  departure_evidence   DepartureEvidence[]
+
+  @@index([user_id])
+  @@index([status])
+  @@index([professional_type])
+  @@map("host_profiles")
+}
+
+model HostKyc {
+  kyc_id                String    @id @default(cuid())
+  host_id               String    @unique
+  user_id               String
+  doc_type              String    @default("pan") // pan | aadhaar
+  pan_number            String?
+  aadhaar_number        String?
+  pan_status            String    @default("pending") // pending | verified | failed
+  identity_proof_url    String?
+  address_proof_url     String?
+  verification_photo_url String?  // Primary office / workspace photo
+  verification_photos    String[]  @default([]) // Multiple agency photos (office, workspace, team, vehicles)
+  pan_card_url          String?   // Uploaded PAN card document
+  has_gstin             Boolean   @default(false)
+  gst_number            String?
+  gst_doc_url           String?   // Uploaded GST certificate
+  has_business_doc      Boolean   @default(false)
+  business_name         String?
+  business_type         String?
+  business_doc_url      String?   // Uploaded business registration document
+  verification_attempts  Int       @default(0)
+  verified_at           DateTime?
+  // K4: Cashfree Secure ID PAN check, run at submission. Null = not checked.
+  pan_check_valid      Boolean?
+  pan_registered_name  String?
+  pan_name_match       String?
+  pan_name_score       Float?
+  pan_check_ref        String?
+  pan_checked_at       DateTime?
+
+  host HostProfile @relation(fields: [host_id], references: [host_id], onDelete: Cascade)
+
+  @@index([host_id])
+  @@index([user_id])
+  @@map("host_kyc")
+}
+
+model HostDocument {
+  document_id  String   @id @default(cuid())
+  host_id      String
+  doc_type     String   // pan_card | address_proof | gst_certificate | business_proof
+  file_url     String
+  status       String   @default("pending") // pending | verified | rejected
+  uploaded_at  DateTime @default(now())
+
+  host HostProfile @relation(fields: [host_id], references: [host_id], onDelete: Cascade)
+
+  @@index([host_id])
+  @@map("host_documents")
+}
+
+model HostBankAccount {
+  account_id           String    @id @default(cuid())
+  host_id              String
+  user_id              String
+  bank_name            String    @default("State Bank of India")
+  branch_name          String?
+  bank_account_number  String
+  verified_environment String?
+  verification_provider_ref String?
+  verification_fingerprint String?
+  ifsc_code            String
+  account_holder_name  String
+  upi_id               String?
+  is_primary           Boolean   @default(false)
+  verification_status  String    @default("pending") // pending | verified | failed
+  rejection_reason     String?
+  is_deleted           Boolean   @default(false)
+  deleted_at           DateTime?
+  created_at           DateTime  @default(now())
+  updated_at           DateTime  @updatedAt
+  verified_at          DateTime?
+
+  host    HostProfile @relation(fields: [host_id], references: [host_id], onDelete: Cascade)
+  payouts Payout[]
+
+  @@index([host_id])
+  @@index([user_id])
+  @@index([is_deleted])
+  @@map("host_bank_accounts")
+}
+
+model Payout {
+  payout_id          String    @id @default(cuid())
+  
+  // Polymorphic Settlement Source
+  source_type        String    @default("AGENCY_TRIP") // AGENCY_TRIP | COMMUNITY_EVENT
+  source_id          String    // trip_id OR event_id
+  event_id           String?   // Backward compatibility fallback
+
+  // Ownership & Target Account Snapshot
+  host_id            String
+  user_id            String?
+  bank_account_id    String?   // Nullable while ON_HOLD, required before PROCESSING/COMPLETED
+
+  // Integer Money in Paise (e.g. ₹47,500 = 4,750,000 paise)
+  gross_amount       BigInt    @default(0)
+  commission_amount  BigInt    @default(0)
+  net_payout_amount  BigInt    @default(0)
+
+  // Status & Banking References
+  status             String    @default("pending") // pending | on_hold | eligible | processing | completed | failed
+  idempotency_key    String?   @unique
+  razorpay_payout_id String?   @unique
+  utr                String?
+  failure_reason     String?
+  cf_transfer_id     String? @unique
+  cf_batch_id        String?
+  evidence_id        String?
+  clearance_at       DateTime?
+  hold_reason        String?
+  held_by            String?
+  held_at            DateTime?
+  refunded_amount    BigInt @default(0)
+
+  // Audit Timestamps
+  processed_at       DateTime?
+  created_at         DateTime  @default(now())
+  updated_at         DateTime  @updatedAt
+
+  host         HostProfile      @relation(fields: [host_id], references: [host_id], onDelete: Cascade)
+  bank_account HostBankAccount? @relation(fields: [bank_account_id], references: [account_id], onDelete: SetNull)
+
+  @@unique([source_type, source_id])
+  @@index([host_id])
+  @@index([user_id])
+  @@index([source_type, source_id])
+  @@index([bank_account_id])
+  @@map("payouts")
+}
+
+model HostReviewHistory {
+  history_id       String   @id @default(cuid())
+  host_id          String
+  admin_id         String
+  admin_name       String   @default("System Admin")
+  action           String   // approve | reject | request_changes | suspend
+  rejection_reason String?  @default("")
+  // K12: who acted (partner | admin) and a free-text note kept apart from rejection reasons.
+  actor_type       String   @default("admin")
+  note             String?
+  created_at       DateTime @default(now())
+
+  host HostProfile @relation(fields: [host_id], references: [host_id], onDelete: Cascade)
+
+  @@index([host_id])
+  @@index([admin_id])
+  @@map("host_review_history")
+}
+
+model PaymentOrder {
+  order_id          String   @id @default(cuid())
+  order_reference   String?  @unique
+  booking_id        String?
+  event_id          String
+  user_id           String
+  ticket_type_id    String
+  ticket_count      Int      @default(1)
+  amount            Float    @default(0.0)
+  razorpay_order_id String   @unique
+  status            String   @default("created") // created | paid | failed
+  reservation_status String  @default("reserved") // reserved | confirmed | expired | released
+  expires_at        DateTime?
+  created_at        DateTime @default(now())
+
+  // Fixed when the gateway payment is confirmed so later commission changes never rewrite past bookings.
+  // Null on orders confirmed before this existed and on offline/manual bookings.
+  payment_provider    String?   // razorpay | cashfree
+  provider_payment_id String?
+  paid_at             DateTime?
+  commission_rate     Float?
+  commission_amount   Float?
+  net_amount          Float?
+
+  trip_id           String?
+  trip              Trip?         @relation(fields: [trip_id], references: [trip_id], onDelete: SetNull)
+  booking           EventBooking? @relation(fields: [booking_id], references: [booking_id], onDelete: SetNull)
+  ticket_batch      TicketBatch?
+
+  @@index([order_reference])
+  @@index([event_id])
+  @@index([trip_id])
+  @@index([user_id])
+  @@map("payment_orders")
+}
+
+model TicketBatch {
+  batch_id         String          @id @default(cuid())
+  booking_id       String
+  payment_order_id String          @unique
+  quantity         Int             @default(1)
+  created_at       DateTime        @default(now())
+
+  booking          EventBooking    @relation(fields: [booking_id], references: [booking_id], onDelete: Cascade)
+  payment_order    PaymentOrder    @relation(fields: [payment_order_id], references: [order_id], onDelete: Cascade)
+  tickets          AttendeeTicket[]
+
+  @@map("ticket_batches")
+}
+
+model AttendeeTicket {
+  ticket_id        String          @id @default(cuid())
+  ticket_code      String?         @unique
+  batch_id         String
+  booking_id       String
+  event_id         String
+  ticket_type_id   String
+  user_id          String
+  qr_code_hash     String          @unique
+  attendee_name    String?
+  attendee_email   String?
+  checked_in       Boolean         @default(false)
+  checked_in_at    DateTime?
+  ticket_status    String          @default("active") // active | transferred | revoked | checked_in
+  created_at       DateTime        @default(now())
+  updated_at       DateTime        @updatedAt
+
+  batch            TicketBatch     @relation(fields: [batch_id], references: [batch_id], onDelete: Cascade)
+  booking          EventBooking    @relation(fields: [booking_id], references: [booking_id], onDelete: Cascade)
+  event            CommunityEvent  @relation(fields: [event_id], references: [event_id], onDelete: Cascade)
+  ticket_type      EventTicketType @relation(fields: [ticket_type_id], references: [ticket_type_id])
+  user             User            @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([booking_id])
+  @@index([ticket_code])
+  @@index([qr_code_hash])
+  @@map("attendee_tickets")
+}
+
+model PaymentTransaction {
+  transaction_id     String   @id @default(cuid())
+  order_id           String
+  payment_id         String   @unique
+  razorpay_signature String?  @default("")
+  amount             Float    @default(0.0)
+  currency           String   @default("INR")
+  status             String   @default("success") // success | failed
+  created_at         DateTime @default(now())
+
+  @@index([order_id])
+  @@map("payment_transactions")
+}
+
+model Refund {
+  refund_id          String    @id @default(cuid())
+  booking_id         String
+  user_id            String
+  amount             Float     @default(0.0)
+  reason             String?   @default("")
+  status             String    @default("requested") // requested | processed | rejected
+  razorpay_refund_id String?
+  processed_at       DateTime?
+  created_at         DateTime  @default(now())
+
+  @@index([booking_id])
+  @@index([user_id])
+  @@map("refunds")
+}
+
+model AdminUser {
+  admin_id      String    @id @default(cuid())
+  email         String    @unique
+  name          String
+  role          String    @default("admin") // super_admin | admin | moderator
+  status        String    @default("active") // active | suspended
+  last_login_at DateTime?
+  created_at    DateTime  @default(now())
+
+  @@map("admin_users")
+}
+
+model WebhookIdempotencyLog {
+  id           String   @id @default(cuid())
+  event_id     String   @unique
+  event_type   String
+  provider     String   @default("razorpay")
+  payload      Json?
+  processed_at DateTime @default(now())
+
+  @@index([provider, event_type])
+  @@map("webhook_idempotency_logs")
+}
+
+// -----------------------------------------------------------------------------
+// ANALYTICS & ACQUISITION TRACKING
+// -----------------------------------------------------------------------------
+
+model AnalyticsSession {
+  id                 String   @id @default(cuid())
+  session_id         String   @unique
+  anonymous_id       String
+  user_id            String?
+  landing_page       String   @default("/")
+  landing_page_path  String   @default("/")
+  landing_page_title String?
+  source             String   @default("direct")
+  medium             String   @default("none")
+  campaign           String?
+  term               String?
+  content            String?
+  referrer           String?
+  referrer_domain    String?
+  device_type        String   @default("desktop")
+  browser            String?
+  os                 String?
+  country            String?
+  region             String?
+  city               String?
+  created_at         DateTime @default(now())
+  last_active_at     DateTime @default(now())
+
+  user   User?            @relation(fields: [user_id], references: [user_id], onDelete: SetNull)
+  events AnalyticsEvent[]
+
+  @@index([session_id])
+  @@index([anonymous_id])
+  @@index([user_id])
+  @@index([source, medium])
+  @@index([created_at])
+  @@index([created_at, source])
+  @@index([created_at, landing_page_path])
+  @@index([created_at, device_type])
+  @@map("analytics_sessions")
+}
+
+model AnalyticsEvent {
+  id           String   @id @default(cuid())
+  event_name   String
+  session_id   String
+  anonymous_id String
+  user_id      String?
+  path         String   @default("/")
+  source       String?
+  medium       String?
+  campaign     String?
+  properties   Json?
+  created_at   DateTime @default(now())
+
+  session AnalyticsSession? @relation(fields: [session_id], references: [session_id], onDelete: Cascade)
+  user    User?             @relation(fields: [user_id], references: [user_id], onDelete: SetNull)
+
+  @@index([event_name])
+  @@index([session_id])
+  @@index([anonymous_id])
+  @@index([user_id])
+  @@index([created_at])
+  @@index([event_name, created_at])
+  @@map("analytics_events")
+}
+
+model UserAttribution {
+  id                 String   @id @default(cuid())
+  user_id            String   @unique
+  first_source       String   @default("direct")
+  first_medium       String   @default("none")
+  first_campaign     String?
+  first_term         String?
+  first_content      String?
+  first_landing_page String   @default("/")
+  first_referrer     String?
+  last_source        String   @default("direct")
+  last_medium        String   @default("none")
+  last_campaign      String?
+  last_term          String?
+  last_content       String?
+  last_landing_page  String   @default("/")
+  last_referrer      String?
+  created_at         DateTime @default(now())
+  updated_at         DateTime @updatedAt
+
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([first_source, first_medium])
+  @@index([last_source, last_medium])
+  @@map("user_attributions")
+}
+
+// -----------------------------------------------------------------------------
+// AGENCY CUSTOMER INQUIRIES & LIVE CHAT ARCHITECTURE
+// -----------------------------------------------------------------------------
+
+model AgencyConversation {
+  conversation_id   String    @id @default(cuid())
+  customer_id       String
+  host_profile_id   String
+  trip_id           String?
+  tour_id           String?
+  trip_name         String?
+  status            String    @default("active") // active | responded | archived
+  last_message_text String?   @default("")
+  last_message_at   DateTime  @default(now())
+  created_at        DateTime  @default(now())
+  updated_at        DateTime  @updatedAt
+
+  customer     User                       @relation("CustomerAgencyConversations", fields: [customer_id], references: [user_id], onDelete: Cascade)
+  host_profile HostProfile                @relation("AgencyConversations", fields: [host_profile_id], references: [host_id], onDelete: Cascade)
+  trip         Trip?                      @relation("TripAgencyConversations", fields: [trip_id], references: [trip_id], onDelete: SetNull)
+  tour         Tour?                      @relation("TourAgencyConversations", fields: [tour_id], references: [tour_id], onDelete: SetNull)
+  messages     AgencyConversationMessage[]
+
+  @@unique([customer_id, host_profile_id, trip_id])
+  @@index([host_profile_id, last_message_at(sort: Desc)])
+  @@index([customer_id])
+  @@index([trip_id])
+  @@index([tour_id])
+  @@map("agency_conversations")
+}
+
+model AgencyConversationMessage {
+  message_id      String    @id @default(cuid())
+  conversation_id String
+  sender_id       String
+  sender_role     String    // "CUSTOMER" | "AGENCY"
+  message         String
+  read_at         DateTime?
+  edited_at       DateTime?
+  reply_to_id          String?
+  reply_to_text        String?
+  reply_to_sender_role String?
+  created_at      DateTime  @default(now())
+
+  conversation AgencyConversation @relation(fields: [conversation_id], references: [conversation_id], onDelete: Cascade)
+  sender       User               @relation("SentAgencyMessages", fields: [sender_id], references: [user_id], onDelete: Cascade)
+
+  @@index([conversation_id, created_at(sort: Asc)])
+  @@index([sender_id])
+  @@map("agency_conversation_messages")
+}
+
+// -----------------------------------------------------------------------------
+// COMMERCIAL BUSINESS MEMBERSHIP & MULTI-TENANCY
+// -----------------------------------------------------------------------------
+
+model BusinessMember {
+  id         String   @id @default(cuid())
+  host_id    String
+  user_id    String
+  role       String   @default("OWNER") // OWNER | ADMIN | MANAGER | STAFF | FINANCE
+  status     String   @default("ACTIVE") // ACTIVE | INVITED | SUSPENDED
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  host       HostProfile @relation(fields: [host_id], references: [host_id], onDelete: Cascade)
+  user       User        @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@unique([host_id, user_id])
+  @@index([user_id])
+  @@index([host_id])
+  @@map("business_members")
+}
+
+// -----------------------------------------------------------------------------
+// TOUR GUIDE DOMAIN
+// -----------------------------------------------------------------------------
+
+model GuideProfile {
+  guide_id         String              @id @default(cuid())
+  user_id          String              @unique
+  bio              String              @default("")
+  languages        String[]            @default([])
+  certifications   String[]            @default([])
+  experience_years Int                 @default(0)
+  is_verified      Boolean             @default(false)
+  created_at       DateTime            @default(now())
+  updated_at       DateTime            @updatedAt
+
+  user             User                @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  availabilities   GuideAvailability[]
+  assignments      GuideAssignment[]
+
+  @@map("guide_profiles")
+}
+
+model GuideAvailability {
+  availability_id  String       @id @default(cuid())
+  guide_id         String
+  date             DateTime
+  is_available     Boolean      @default(true)
+
+  guide            GuideProfile @relation(fields: [guide_id], references: [guide_id], onDelete: Cascade)
+
+  @@unique([guide_id, date])
+  @@map("guide_availabilities")
+}
+
+model GuideAssignment {
+  assignment_id    String       @id @default(cuid())
+  guide_id         String
+  trip_id          String
+  assigned_by      String
+  role_note        String?      @default("")
+  created_at       DateTime     @default(now())
+
+  guide            GuideProfile @relation(fields: [guide_id], references: [guide_id], onDelete: Cascade)
+  trip             Trip         @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+
+  @@unique([guide_id, trip_id])
+  @@map("guide_assignments")
+}
+
+// -----------------------------------------------------------------------------
+// TOUR MARKETPLACE, DEPARTURES & BOOKINGS (v1.0-CANONICAL)
+// -----------------------------------------------------------------------------
+
+model Tour {
+  tour_id             String      @id @default(cuid())
+  host_id             String
+  title               String
+  slug                String      @unique
+  summary             String      @default("")
+  description         String      @default("")
+  duration_days       Int         @default(1)
+  duration_nights     Int         @default(0)
+  start_city          String
+  destination_city    String
+  cover_image_url     String      @default("")
+  gallery_images      String[]    @default([])
+  itinerary           Json        @default("[]")
+  inclusions          String[]    @default([])
+  exclusions          String[]    @default([])
+  cancellation_policy String      @default("")
+  is_featured         Boolean     @default(false)
+  status              String      @default("PUBLISHED") // DRAFT | PUBLISHED | ARCHIVED
+  base_price          Float       @default(0)
+  original_price      Float       @default(0)
+  total_seats         Int         @default(18)
+  created_at          DateTime    @default(now())
+  updated_at          DateTime    @updatedAt
+
+  host                HostProfile @relation(fields: [host_id], references: [host_id], onDelete: Cascade)
+  departures          Departure[]
+  tour_media          TourMedia[]
+  agency_conversations AgencyConversation[] @relation("TourAgencyConversations")
+
+  @@index([host_id])
+  @@index([status])
+  @@map("tours")
+}
+
+model Departure {
+  departure_id        String      @id @default(cuid())
+  tour_id             String
+  start_date          DateTime
+  end_date            DateTime
+  price_paise         BigInt
+  total_seats         Int
+  booked_seats        Int         @default(0)
+  completed_at        DateTime?
+  departure_evidence  DepartureEvidence?
+  status              String      @default("OPEN") // OPEN | SOLD_OUT | COMPLETED | CANCELLED
+  created_at          DateTime    @default(now())
+
+  tour                Tour        @relation(fields: [tour_id], references: [tour_id], onDelete: Cascade)
+  seat_holds          SeatHold[]
+  booking_items       BookingItem[]
+
+  @@index([tour_id, start_date])
+  @@map("departures")
+}
+
+model SeatHold {
+  hold_id             String      @id @default(cuid())
+  departure_id        String
+  user_id             String
+  seats_count         Int         @default(1)
+  expires_at          DateTime    // 10-Minute Lock TTL
+  created_at          DateTime    @default(now())
+
+  departure           Departure   @relation(fields: [departure_id], references: [departure_id], onDelete: Cascade)
+  user                User        @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([departure_id, expires_at])
+  @@map("seat_holds")
+}
+
+model Booking {
+  booking_id          String      @id @default(cuid())
+  user_id             String
+  booking_reference   String      @unique
+  status              String      @default("PENDING_PAYMENT") // PENDING_PAYMENT | CONFIRMED | CANCELLED | REFUNDED
+  total_price_paise   BigInt
+  currency            String      @default("INR")
+  provider_order_id   String?     @unique
+  provider_payment_id String?    @unique
+  seat_hold_id        String?     @unique
+  created_at          DateTime    @default(now())
+  travelers           Json?
+  checkout_expires_at DateTime?
+  payment_session_id  String?
+  // Null on bookings created before this existed (those were Razorpay) and on manual bookings.
+  payment_provider    String?     // razorpay | cashfree
+  // Fixed when payment is confirmed so later commission changes never rewrite past bookings.
+  settlement_route        String?
+  payment_environment     String?
+  refunded_amount_paise   BigInt @default(0)
+  paid_at                 DateTime?
+  commission_rate         Float?
+  commission_amount_paise BigInt?
+  net_amount_paise        BigInt?
+
+  user                User        @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  items               BookingItem[]
+  tickets             TourTicket[]
+
+  @@index([user_id])
+  @@map("bookings")
+}
+
+// Tour tickets cannot use AttendeeTicket, whose required foreign keys belong to events.
+model TourTicket {
+  ticket_id       String   @id @default(cuid())
+  booking_id      String
+  attendee_name   String
+  attendee_email  String?
+  qr_code_hash    String   @unique
+  checked_in      Boolean  @default(false)
+  checked_in_at   DateTime?
+  created_at      DateTime @default(now())
+  booking         Booking  @relation(fields: [booking_id], references: [booking_id], onDelete: Cascade)
+
+  @@index([booking_id])
+  @@map("tour_tickets")
+}
+
+model BookingItem {
+  booking_item_id      String      @id @default(cuid())
+  booking_id           String
+  departure_id         String?
+  event_ticket_type_id String?
+  quantity             Int         @default(1)
+  unit_price_paise     BigInt
+  total_price_paise    BigInt
+
+  booking              Booking     @relation(fields: [booking_id], references: [booking_id], onDelete: Cascade)
+  departure            Departure?  @relation(fields: [departure_id], references: [departure_id], onDelete: SetNull)
+
+  @@index([booking_id])
+  @@map("booking_items")
+}
+
+// -----------------------------------------------------------------------------
+// AGENCY MEDIA LIBRARY & TOUR MEDIA (ONE UPLOAD -> REUSABLE ACROSS TOURS)
+// -----------------------------------------------------------------------------
+
+model AgencyMedia {
+  media_id        String                  @id @default(cuid())
+  host_profile_id String
+  url             String
+  storage_key     String?                 @default("")
+  filename        String?                 @default("")
+  mime_type       String?                 @default("image/jpeg")
+  size_bytes      Int?                    @default(0)
+  caption         String?                 @default("")
+  media_type      String?                 @default("PROMOTIONAL") // PROFILE | PROMOTIONAL | OFFICE | TEAM | VEHICLE | DESTINATION | TOUR_HIGHLIGHT
+  created_at      DateTime                @default(now())
+  updated_at      DateTime                @updatedAt
+
+  host_profile    HostProfile             @relation(fields: [host_profile_id], references: [host_id], onDelete: Cascade)
+  tour_media      TourMedia[]
+  folder_items    AgencyMediaFolderItem[]
+
+  @@index([host_profile_id])
+  @@index([media_type])
+  @@index([created_at])
+  @@map("agency_media")
+}
+
+model TourMedia {
+  id          String      @id @default(cuid())
+  tour_id     String?
+  trip_id     String?
+  media_id    String
+  position    Int         @default(0)
+  is_primary  Boolean     @default(false)
+  created_at  DateTime    @default(now())
+
+  tour        Tour?       @relation(fields: [tour_id], references: [tour_id], onDelete: Cascade)
+  trip        Trip?       @relation(fields: [trip_id], references: [trip_id], onDelete: Cascade)
+  media       AgencyMedia @relation(fields: [media_id], references: [media_id], onDelete: Restrict)
+
+  @@index([tour_id, position])
+  @@index([trip_id, position])
+  @@index([media_id])
+  @@map("tour_media")
+}
+
+model AgencyMediaFolder {
+  folder_id       String                  @id @default(cuid())
+  host_profile_id String
+  name            String
+  color           String?                 @default("#3b82f6")
+  icon            String?                 @default("folder")
+  created_at      DateTime                @default(now())
+  updated_at      DateTime                @updatedAt
+
+  host_profile    HostProfile             @relation(fields: [host_profile_id], references: [host_id], onDelete: Cascade)
+  items           AgencyMediaFolderItem[]
+
+  @@unique([host_profile_id, name])
+  @@index([host_profile_id])
+  @@map("agency_media_folders")
+}
+
+model AgencyMediaFolderItem {
+  id         String            @id @default(cuid())
+  folder_id  String
+  media_id   String
+  created_at DateTime          @default(now())
+
+  folder     AgencyMediaFolder @relation(fields: [folder_id], references: [folder_id], onDelete: Cascade)
+  media      AgencyMedia       @relation(fields: [media_id], references: [media_id], onDelete: Cascade)
+
+  @@unique([folder_id, media_id])
+  @@index([folder_id])
+  @@index([media_id])
+  @@map("agency_media_folder_items")
+}
+
+enum WishlistItemType {
+  TOUR
+  TRIP
+}
+
+// item_id has no FK: it points at Tour.tour_id (cuid or 16 digits) or Trip.trip_id depending on item_type.
+model WishlistItem {
+  id         String           @id @default(cuid())
+  user_id    String
+  item_type  WishlistItemType
+  item_id    String
+  created_at DateTime         @default(now())
+
+  user       User             @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@unique([user_id, item_type, item_id])
+  @@index([user_id])
+  @@map("wishlist_items")
+}
+
+// Historical FULL payouts remain in payouts. New staged obligations have their own ledger.
+model DepartureEvidence {
+  evidence_id String @id @default(cuid())
+  departure_id String @unique
+  host_id String
+  photos String[] @default([])
+  manifest_url String?
+  notes String @default("")
+  submitted_by String
+  status String @default("PENDING")
+  revision Int @default(0)
+  reviewed_by String?
+  reviewed_at DateTime?
+  rejection_reason String?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+  departure Departure @relation(fields: [departure_id], references: [departure_id], onDelete: Cascade)
+  host HostProfile @relation(fields: [host_id], references: [host_id], onDelete: Cascade)
+  @@index([host_id])
+  @@index([status])
+  @@map("departure_evidence")
+}
+
+model DepartureEvidenceAsset {
+  asset_id String @id @default(cuid())
+  departure_id String
+  host_id String
+  storage_key String @unique
+  uploaded_by String
+  created_at DateTime @default(now())
+  @@index([host_id, departure_id])
+  @@map("departure_evidence_assets")
+}
+
+model DeparturePayoutPlan {
+  plan_id String @id @default(cuid())
+  departure_id String @unique
+  host_id String
+  environment String
+  bank_account_id String
+  recipient_fingerprint String
+  before_percent Int
+  policy_revision Int
+  gross_paise BigInt
+  commission_paise BigInt
+  net_paise BigInt
+  snapshot_hash String
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+  stages DeparturePayoutStage[]
+  @@index([host_id])
+  @@map("departure_payout_plans")
+}
+
+model DeparturePayoutStage {
+  stage_id String @id @default(cuid())
+  plan_id String
+  stage String
+  amount_paise BigInt
+  status String @default("PENDING")
+  transfer_id String @unique
+  cf_transfer_id String? @unique
+  utr String?
+  snapshot_hash String @default("")
+  approved_snapshot String?
+  approved_by String?
+  approved_at DateTime?
+  clearance_at DateTime?
+  dispatched_at DateTime?
+  processed_at DateTime?
+  provider_updated_at DateTime?
+  hold_reason String?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+  plan DeparturePayoutPlan @relation(fields: [plan_id], references: [plan_id], onDelete: Restrict)
+  recovery_attempts PayoutRecoveryAttempt[]
+  @@unique([plan_id, stage])
+  @@index([status])
+  @@map("departure_payout_stages")
+}
+
+model PayoutRecoveryAttempt {
+  transfer_id String @id
+  stage_id String
+  environment String
+  cf_transfer_id String
+  amount_paise BigInt
+  status String
+  provider_code String
+  dispatched_at DateTime
+  recovered_by String
+  reason String
+  created_at DateTime @default(now())
+  stage DeparturePayoutStage @relation(fields: [stage_id], references: [stage_id], onDelete: Restrict)
+  @@index([stage_id])
+  @@map("payout_recovery_attempts")
+}
+
+model PayoutDailyBudget {
+  budget_key String @id
+  reserved_paise BigInt @default(0)
+  updated_at DateTime @updatedAt
+  @@map("payout_daily_budgets")
+}
+
+model PayoutWebhookReceipt {
+  receipt_id String @id
+  transfer_id String
+  environment String
+  event_type String
+  created_at DateTime @default(now())
+  @@index([transfer_id])
+  @@map("payout_webhook_receipts")
+}

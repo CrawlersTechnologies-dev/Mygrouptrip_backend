@@ -1,0 +1,145 @@
+name: CI / CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  ci:
+    name: Build & Test (CI)
+    runs-on: ubuntu-latest
+
+    env:
+      DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+      DIRECT_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+      JWT_SECRET: ci-secret-please-change-me-not-used-for-real
+      ADMIN_EMAIL: admin@mygrouptrip.com
+      ADMIN_PASSWORD: admin123
+      RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID || 'rzp_test_ci_dummy' }}
+      RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET || 'ci_dummy_rzp_key_secret' }}
+      RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET || 'ci_dummy_webhook_secret' }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT || 'https://ci-dummy-account.r2.cloudflarestorage.com' }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID || 'ci_dummy_r2_access_key' }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY || 'ci_dummy_r2_secret_key' }}
+      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || 'mygrouptrip-media' }}
+      R2_PRIVATE_BUCKET_NAME: ${{ secrets.R2_PRIVATE_BUCKET_NAME || 'mygrouptrip-private' }}
+      R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL || 'https://media.mygrouptrip.in' }}
+      ESLINT_USE_FLAT_CONFIG: "false"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: yarn prisma generate
+
+      - name: Build
+        run: yarn build
+
+      - name: Lint
+        run: yarn lint --max-warnings=0
+        continue-on-error: true
+
+      - name: Test
+        run: yarn test
+
+  build-and-push:
+    name: Build & Push Docker Image
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/mygrouptrip-dev/mygrouptrip_backend:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Fast Deploy to EC2
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy to EC2
+        uses: appleboy/ssh-action@v1.0.3
+
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER || 'ubuntu' }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          timeout: 60s
+          command_timeout: 30m
+
+          script: |
+            set -e
+            cd ~/mygrouptrip_backend
+
+            echo "Pulling latest git commits..."
+            git fetch origin
+            git reset --hard origin/main
+
+            if [ ! -f .env.production ]; then
+              echo "Creating .env.production from .env.example..."
+              cp .env.example .env.production
+            fi
+
+            echo "Logging into GitHub Container Registry..."
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+            IMAGE_NAME="ghcr.io/mygrouptrip-dev/mygrouptrip_backend:latest"
+
+            echo "Pulling pre-built Docker image..."
+            if docker pull $IMAGE_NAME; then
+              echo "Pre-built image pulled successfully from GHCR."
+            else
+              echo "Pull failed; falling back to local build..."
+              ENV_FILE=.env.production docker compose build api
+            fi
+
+            echo "Applying database migrations..."
+            if ! ENV_FILE=.env.production docker compose run --rm --no-deps -T api npm run prisma:migrate; then
+              echo "ERROR: migration deployment failed."
+              exit 1
+            fi
+
+            echo "Switching to new API container (zero downtime)..."
+            ENV_FILE=.env.production docker compose up -d api
+
+            echo "Cleaning unused images..."
+            docker image prune -f
+
+            echo "Deployment completed successfully!"

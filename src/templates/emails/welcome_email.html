@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <title>Welcome to MyGroupTrip</title>
+  <style>
+    body,
+    table,
+    td,
+    a {
+      -webkit-text-size-adjust: 100%;
+      -ms-text-size-adjust: 100%;
+    }
+
+    table,
+    td {
+      mso-table-lspace: 0pt;
+      mso-table-rspace: 0pt;
+    }
+
+    img {
+      -ms-interpolation-mode: bicubic;
+      border: 0;
+      height: auto;
+      line-height: 100%;
+      outline: none;
+      text-decoration: none;
+    }
+
+    @media only screen and (max-width: 600px) {
+      .email-container {
+        width: 100% !important;
+        border-radius: 0 !important;
+        border-left: 0 !important;
+        border-right: 0 !important;
+      }
+
+      .content-padding {
+        padding: 24px 20px !important;
+      }
+
+      .header-padding {
+        padding: 18px 20px !important;
+      }
+
+      .mobile-h1 {
+        font-size: 22px !important;
+      }
+    }
+  </style>
+</head>
+
+<body
+  style="margin:0;padding:0;background:#F0F2F8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+    style="background:#F0F2F8;padding:24px 8px;margin:0 auto;">
+    <tr>
+      <td align="center" valign="top">
+        <!-- Main Email Card Container -->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="email-container"
+          style="max-width:560px;width:100%;background:#FFFFFF;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,47,167,0.08);border:1px solid #E2E8F0;margin:0 auto;">
+
+          <!-- Brand Accent Strip -->
+          <tr>
+            <td
+              style="height:4px;background:linear-gradient(90deg, #002FA7 0%, #2563EB 70%, #FF3B30 100%);font-size:0;line-height:0;">
+              &nbsp;</td>
+          </tr>
+
+          <!-- Header band -->
+          <tr>
+            <td class="header-padding"
+              style="background:#FFFFFF;padding:20px 32px 18px;border-bottom:1px solid #EEF2F6;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left" style="margin:0;">
+                <tr>
+                  <td valign="middle" style="vertical-align:middle;padding-right:10px;line-height:0;width:36px;">
+                    <img src="$logo_url" width="36" height="36" alt="MyGroupTrip Logo"
+                      style="display:block;width:36px;height:36px;border-radius:8px;border:0;outline:none;" />
+                  </td>
+                  <td valign="middle" style="vertical-align:middle;line-height:1;">
+                    <span
+                      style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:19px;font-weight:900;color:#0F172A;letter-spacing:-0.02em;display:inline-block;vertical-align:middle;line-height:1;">
+                      MyGroupTrip<span style="color:#FF3B30;">.</span>
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Welcome message -->
+          <tr>
+            <td class="content-padding" style="padding:32px 32px 12px;">
+              <h1 class="mobile-h1"
+                style="margin:0 0 10px;font-size:24px;font-weight:800;color:#0A0E1A;letter-spacing:-0.02em;line-height:1.25;">
+                Welcome aboard, $first_name 🎉
+              </h1>
+              <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#475569;">
+                Your MyGroupTrip account is all set! Whether you're planning a weekend road trip, trekking adventure, or
+                a cross-country convoy, everything you need to travel together is right here.
+              </p>
+            </td>
+          </tr>
+
+          <!-- CTA button -->
+          <tr>
+            <td align="center" style="padding:12px 32px 28px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center"
+                style="margin:0 auto;">
+                <tr>
+                  <td align="center" bgcolor="#002FA7" style="border-radius:12px;background:#002FA7;">
+                    <a href="{{site_url}}" target="_blank"
+                      style="display:inline-block;background:#002FA7;color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:800;letter-spacing:-0.01em;text-decoration:none;padding:14px 36px;border-radius:12px;border:1px solid #002FA7;">
+                      Start Exploring &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Divider -->
+          <tr>
+            <td style="padding:0 32px;">
+              <div style="height:1px;background:#EEF0F6;font-size:0;line-height:0;">&nbsp;</div>
+            </td>
+          </tr>
+
+          <!-- Feature list -->
+          <tr>
+            <td class="content-padding" style="padding:28px 32px 16px;">
+              <p
+                style="margin:0 0 14px;font-size:12px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#94A3B8;">
+                ✨ What You Can Do
+              </p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                $feature_grid
+              </table>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="background:#FAFBFF;padding:24px 32px;text-align:center;border-top:1px solid #EEF0F6;">
+              <p style="margin:0;font-size:12px;color:#94A3B8;line-height:1.5;">
+                &copy; 2026 MyGroupTrip &middot; Travel together. Arrive together.
+              </p>
+              <p style="margin:6px 0 0;font-size:11px;color:#CBD5E1;">
+                Questions or feedback? Reach out to <a href="mailto:support@mygrouptrip.in"
+                  style="color:#2563EB;text-decoration:none;">support@mygrouptrip.in</a>
+              </p>
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+
+</html>
